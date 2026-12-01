@@ -1,0 +1,10 @@
+# macOS
+.DS_Store
+
+# Runtime generated shares & uploaded media
+data/
+
+# Dependencies & logs
+node_modules/
+*.log
+.env

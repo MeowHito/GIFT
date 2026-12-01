@@ -1,0 +1,13 @@
+{
+  "name": "jeeb-mail",
+  "version": "1.0.0",
+  "description": "Cute interactive parcel mail web app for sending romantic songs, hand-drawn notes, animated polaroids, and gifts",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

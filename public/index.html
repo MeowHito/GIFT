@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#FFFDF7" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>You've got mail ♡ — ส่งพัสดุความรู้สึก</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Mali:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Quicksand:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <!-- Soft ambient pastel blobs -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="blob blob-1"></div>
+    <div class="blob blob-2"></div>
+    <div class="blob blob-3"></div>
+  </div>
+
+  <!-- Particle celebration layer -->
+  <div id="particleLayer" class="particle-layer" aria-hidden="true"></div>
+
+  <!-- Top subtle header (hidden on initial parcel landing) -->
+  <header id="topBar" class="top-bar hidden">
+    <button id="backBtn" class="icon-pill-btn" type="button" aria-label="ย้อนกลับ">
+      <span class="btn-arrow">←</span>
+      <span id="backBtnLabel">กลับ</span>
+    </button>
+    <div class="brand-mini" id="brandMini">
+      <span class="brand-heart">♡</span>
+      <span>you've got mail</span>
+    </div>
+    <div class="top-bar-spacer"></div>
+  </header>
+
+  <!-- Main App Stage -->
+  <main id="app" class="app-stage">
+    <!-- Dynamic views render here -->
+  </main>
+
+  <!-- Share Link Modal -->
+  <div id="shareModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
+    <div class="modal-card">
+      <button id="closeShareModal" class="modal-close" type="button" aria-label="ปิด">✕</button>
+      <div class="modal-parcel-mini">
+        <img src="/assets/parcel-closed.png" alt="Parcel" class="art-blend" />
+      </div>
+      <h3 id="shareModalTitle" class="modal-title">ห่อพัสดุเรียบร้อยแล้ว ♡</h3>
+      <p class="modal-sub">ส่งลิ้งค์นี้ให้คนพิเศษ พอเขาแตะเปิดกล่อง พัสดุจะสั่นแล้วเปิดเซอร์ไพรส์ออกมาเลย!</p>
+
+      <div class="share-link-box">
+        <input id="shareLinkInput" type="text" readonly class="share-link-input" aria-label="ลิ้งค์สำหรับแชร์" />
+        <button id="copyShareBtn" type="button" class="btn-primary btn-compact">คัดลอก</button>
+      </div>
+
+      <div class="modal-actions">
+        <button id="nativeShareBtn" type="button" class="btn-soft hidden">แชร์เลย ↗</button>
+        <a id="previewShareBtn" href="#" class="btn-outline">ลองเปิดดูแบบคนรับ ✨</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

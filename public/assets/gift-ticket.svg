@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <!-- Sparkles -->
+  <g fill="#F8D27A" stroke="#6D4C41" stroke-width="2.2" stroke-linejoin="round">
+    <path d="M84 110 L89 96 L94 110 L108 115 L94 120 L89 134 L84 120 L70 115 Z"/>
+    <path d="M316 96 L320 86 L324 96 L334 100 L324 104 L320 114 L316 104 L306 100 Z"/>
+    <circle cx="322" cy="285" r="5" fill="#F8BBD0"/>
+    <circle cx="88" cy="292" r="4.5" fill="#FFE599"/>
+  </g>
+  <!-- Back Cream Ticket -->
+  <g transform="translate(200 205) rotate(-10)">
+    <path d="M-112 -52 H112 V-16 A16 16 0 0 0 112 16 V52 H-112 V16 A16 16 0 0 0 -112 -16 Z"
+          fill="#FFF6E8" stroke="#6D4C41" stroke-width="5.5" stroke-linejoin="round"/>
+    <line x1="-64" y1="-44" x2="-64" y2="44" stroke="#E8C8A0" stroke-width="3" stroke-dasharray="6 6"/>
+    <rect x="-94" y="-34" width="188" height="68" rx="8" fill="none" stroke="#F4C5D3" stroke-width="2.5"/>
+  </g>
+  <!-- Front Pastel Pink Ticket -->
+  <g transform="translate(204 218) rotate(7)">
+    <path d="M-116 -56 H116 V-18 A18 18 0 0 0 116 18 V56 H-116 V18 A18 18 0 0 0 -116 -18 Z"
+          fill="#FFE4EC" stroke="#6D4C41" stroke-width="5.5" stroke-linejoin="round"/>
+    <path d="M-100 -42 H100 V-16 A16 16 0 0 0 100 16 V42 H-100 V16 A16 16 0 0 0 -100 -16 Z"
+          fill="#FFF8FA" stroke="#F48FB1" stroke-width="2.8" stroke-dasharray="5 4"/>
+    <line x1="-54" y1="-46" x2="-54" y2="46" stroke="#F48FB1" stroke-width="3" stroke-dasharray="6 6"/>
+    <!-- Left stub mini heart -->
+    <path d="M-78 -6 C-78 -16 -92 -16 -92 -6 C-92 4 -78 12 -78 16 C-78 12 -64 4 -64 -6 C-64 -16 -78 -16 -78 -6 Z"
+          fill="#F48FB1" stroke="#6D4C41" stroke-width="3.2" stroke-linejoin="round"/>
+    <!-- Center Big Cute Heart Stamp -->
+    <path d="M22 -14 C22 -30 -4 -30 -4 -10 C-4 10 22 24 22 30 C22 24 48 10 48 -10 C48 -30 22 -30 22 -14 Z"
+          fill="#F2789F" stroke="#6D4C41" stroke-width="4.5" stroke-linejoin="round"/>
+    <!-- Highlight on heart -->
+    <path d="M7 -16 C4 -12 4 -6 6 -2" fill="none" stroke="#FFFDF7" stroke-width="3.5" stroke-linecap="round"/>
+    <!-- Cute decorative lines -->
+    <line x1="62" y1="-12" x2="86" y2="-12" stroke="#6D4C41" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="62" y1="2" x2="80" y2="2" stroke="#F48FB1" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="62" y1="16" x2="86" y2="16" stroke="#6D4C41" stroke-width="3.5" stroke-linecap="round"/>
+  </g>
+  <!-- Cute Ribbon Bow on top corner -->
+  <g transform="translate(268 148) rotate(14)">
+    <path d="M0 0 C-26 -24 -44 -2 -26 12 C-14 20 -4 8 0 0 Z" fill="#F8BBD0" stroke="#6D4C41" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M0 0 C26 -24 44 -2 26 12 C14 20 4 8 0 0 Z" fill="#F8BBD0" stroke="#6D4C41" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M-4 6 L-18 32 M4 6 L18 32" stroke="#6D4C41" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="0" cy="0" r="8" fill="#F48FB1" stroke="#6D4C41" stroke-width="4"/>
+  </g>
+</svg>
