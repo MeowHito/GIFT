@@ -257,6 +257,75 @@ export class CuteDrawingCanvas {
     return exportCanvas.toDataURL('image/png');
   }
 
+  /**
+   * Compact vector export for static URL sharing (#m=...) — typically ~1-3 KB!
+   */
+  toCompactStrokes() {
+    if (!this.hasContent()) return null;
+    return this.strokes.map((s) => {
+      // Subsample dense points slightly while keeping smooth curves
+      const pts = [];
+      const src = s.points;
+      for (let i = 0; i < src.length; i++) {
+        if (i === 0 || i === src.length - 1 || i % 2 === 0) {
+          pts.push([Math.round(src[i].x), Math.round(src[i].y)]);
+        }
+      }
+      return {
+        c: s.eraser ? '' : s.color,
+        s: Math.round(s.size),
+        e: s.eraser ? 1 : 0,
+        p: pts,
+      };
+    });
+  }
+
+  static renderStrokesToDataURL(compactStrokes, logicalW = 600, logicalH = 420) {
+    if (!Array.isArray(compactStrokes) || compactStrokes.length === 0) return null;
+    const scale = 2;
+    const c = document.createElement('canvas');
+    c.width = logicalW * scale;
+    c.height = logicalH * scale;
+    const ctx = c.getContext('2d');
+    ctx.scale(scale, scale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (const s of compactStrokes) {
+      const pts = s.p || [];
+      if (!pts.length) continue;
+      if (s.e) {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = 'rgba(0,0,0,1)';
+        ctx.fillStyle = 'rgba(0,0,0,1)';
+        ctx.lineWidth = (s.s || 5) * 2.4;
+      } else {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = s.c || '#5D4037';
+        ctx.fillStyle = s.c || '#5D4037';
+        ctx.lineWidth = Math.max(1.5, (s.s || 5) * 0.85);
+      }
+
+      if (pts.length === 1) {
+        ctx.beginPath();
+        ctx.arc(pts[0][0], pts[0][1], ctx.lineWidth / 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length - 1; i++) {
+          const midX = (pts[i][0] + pts[i + 1][0]) / 2;
+          const midY = (pts[i][1] + pts[i + 1][1]) / 2;
+          ctx.quadraticCurveTo(pts[i][0], pts[i][1], midX, midY);
+        }
+        const last = pts[pts.length - 1];
+        ctx.lineTo(last[0], last[1]);
+        ctx.stroke();
+      }
+    }
+    return c.toDataURL('image/png');
+  }
+
   destroy() {
     this.canvas.removeEventListener('pointerdown', this._onPointerDown);
     this.canvas.removeEventListener('pointermove', this._onPointerMove);

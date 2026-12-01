@@ -10,6 +10,13 @@ import {
   generatePolaroidPngBlob,
 } from './polaroidEngine.js';
 import { GIFTS, getGiftById, spawnParticles } from './gifts.js';
+import {
+  encodePayloadToHash,
+  decodePayloadFromHash,
+  shrinkDataUrlForHash,
+  saveLocalShare,
+  loadLocalShare,
+} from './shareCodec.js';
 
 const appEl = document.getElementById('app');
 const topBarEl = document.getElementById('topBar');
@@ -135,22 +142,84 @@ function formatTime(sec) {
 }
 
 async function createSharePayload(payload) {
-  const res = await fetch('/api/shares', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'ไม่สามารถสร้างลิ้งค์ได้');
+  // 1. Try persistent backend API first (works when running node server.js / Render / Railway)
+  try {
+    const res = await fetch('/api/shares', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      return await res.json();
+    }
+    if (res.status !== 404 && res.status !== 405 && contentType.includes('application/json')) {
+      const errData = await res.json();
+      throw new Error(errData.error || 'ไม่สามารถสร้างลิ้งค์ได้');
+    }
+  } catch (err) {
+    // Only rethrow explicit validation errors from our API; fall through to static mode otherwise
+    if (err && err.message && !String(err.message).includes('fetch') && !String(err.message).includes('JSON')) {
+      throw err;
+    }
   }
-  return data;
+
+  // 2. Zero-Backend Static Fallback (for Vercel / Netlify / GitHub Pages!)
+  const staticRecord = { ...payload, id: Math.random().toString(36).slice(2, 8) };
+
+  if (staticRecord.type === 'note') {
+    // Prefer tiny vector strokes (~1-3KB) instead of large PNG data URL
+    if (staticRecord.drawingStrokes) {
+      delete staticRecord.drawingDataUrl;
+    }
+  }
+
+  if (staticRecord.type === 'photo' && Array.isArray(staticRecord.photos)) {
+    // Re-compress photos compactly so 1-4 photos fit inside a shareable URL hash
+    const count = staticRecord.photos.length;
+    const maxDim = count >= 3 ? 320 : 420;
+    const quality = count >= 3 ? 0.62 : 0.72;
+    staticRecord.photos = await Promise.all(
+      staticRecord.photos.map((p) => shrinkDataUrlForHash(p, maxDim, quality))
+    );
+  }
+
+  if (staticRecord.type === 'song' && staticRecord.songMode === 'file' && staticRecord.mediaDataUrl) {
+    // Small audio clips (< ~180KB) fit directly in the URL; huge MP3/MP4 files fall back to same-device preview
+    if (staticRecord.mediaDataUrl.length > 240000) {
+      const localRes = await saveLocalShare({
+        ...staticRecord,
+        mediaUrl: staticRecord.mediaDataUrl,
+      });
+      return {
+        ...localRes,
+        notice: 'ไฟล์ MP3/MP4 มีขนาดใหญ่เกินโหมด Static (Vercel/Netlify) จึงบันทึกไว้ลองเปิดดูในเครื่องนี้ก่อนน้า แนะนำใช้ลิ้งค์ YouTube/Spotify เพื่อแชร์ข้ามเครื่องได้ทันที 🎵',
+      };
+    }
+    staticRecord.mediaUrl = staticRecord.mediaDataUrl;
+    delete staticRecord.mediaDataUrl;
+  }
+
+  const hash = await encodePayloadToHash(staticRecord);
+  return { id: staticRecord.id, url: `/${hash}` };
 }
 
-function openShareModal(sharePath) {
+function openShareModal(sharePath, notice = '') {
   const fullUrl = `${window.location.origin}${sharePath}`;
   shareLinkInput.value = fullUrl;
   previewShareBtn.href = sharePath;
+  previewShareBtn.onclick = (e) => {
+    if (sharePath.startsWith('/#')) {
+      e.preventDefault();
+      shareModal.classList.add('hidden');
+      window.location.hash = sharePath.slice(1);
+      init();
+    }
+  };
+  const subEl = shareModal.querySelector('.modal-sub');
+  if (subEl) {
+    subEl.textContent = notice || 'ส่งลิ้งค์นี้ให้คนพิเศษ พอเขาแตะเปิดกล่อง พัสดุจะสั่นแล้วเปิดเซอร์ไพรส์ออกมาเลย!';
+  }
   shareModal.classList.remove('hidden');
 
   if (navigator.share) {
@@ -517,6 +586,7 @@ function renderSongComposer() {
         songMode,
         songUrl: urlInput.value.trim(),
         mediaDataUrl: songMode === 'file' ? mediaDataUrl : null,
+        mediaMime,
         mediaName,
         clipStart,
         clipEnd,
@@ -524,7 +594,7 @@ function renderSongComposer() {
         sender,
         recipient,
       });
-      openShareModal(res.url);
+      openShareModal(res.url, res.notice || '');
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -687,6 +757,7 @@ function renderNoteComposer() {
     const recipient = document.getElementById('noteRecipient').value.trim();
     const sender = document.getElementById('noteSender').value.trim();
     const drawingDataUrl = drawingPad.toDataURL();
+    const drawingStrokes = drawingPad.toCompactStrokes();
 
     if (!text && !drawingDataUrl) {
       showToast('ลองเขียนข้อความ หรือวาดรูปน่ารักๆ ก่อนแชร์นะ ✏️');
@@ -702,10 +773,11 @@ function renderNoteComposer() {
         text,
         paperTheme,
         drawingDataUrl,
+        drawingStrokes,
         recipient,
         sender,
       });
-      openShareModal(res.url);
+      openShareModal(res.url, res.notice || '');
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -1222,7 +1294,12 @@ function renderRecipientNote(data) {
 
   const paperClass = `paper-${['cream', 'pink', 'mint'].includes(data.paperTheme) ? data.paperTheme : 'cream'}`;
 
-  const drawingUnfoldHtml = data.drawingUrl
+  // Support both server PNG URL and compact vector strokes (static Vercel/Netlify mode)
+  const resolvedDrawingUrl = data.drawingUrl
+    || data.drawingDataUrl
+    || (data.drawingStrokes ? CuteDrawingCanvas.renderStrokesToDataURL(data.drawingStrokes) : null);
+
+  const drawingUnfoldHtml = resolvedDrawingUrl
     ? `
       <div class="unfold-section">
         <div id="unfoldTrigger" class="unfold-trigger" role="button" tabindex="0" aria-expanded="false">
@@ -1233,7 +1310,7 @@ function renderRecipientNote(data) {
         <div id="unfoldWrap" class="unfold-paper-wrap">
           <div class="unfold-paper-inner">
             <div class="unfolded-drawing-card">
-              <img src="${escapeHtml(data.drawingUrl)}" alt="รูปวาดจากคนพิเศษ" class="unfolded-drawing-img" />
+              <img src="${escapeHtml(resolvedDrawingUrl)}" alt="รูปวาดจากคนพิเศษ" class="unfolded-drawing-img" />
             </div>
           </div>
         </div>
@@ -1254,7 +1331,7 @@ function renderRecipientNote(data) {
     </section>
   `;
 
-  if (data.drawingUrl) {
+  if (resolvedDrawingUrl) {
     const trigger = document.getElementById('unfoldTrigger');
     const wrap = document.getElementById('unfoldWrap');
     const label = document.getElementById('unfoldLabel');
@@ -1467,7 +1544,50 @@ function renderNotFound() {
    5. APP BOOTSTRAP & ROUTING
    ========================================================================== */
 
+function launchRecipientExperience(data) {
+  shareModal.classList.add('hidden');
+  renderParcelLanding({
+    recipientData: data,
+    onOpened: () => {
+      if (data.type === 'song') renderRecipientSong(data);
+      else if (data.type === 'note') renderRecipientNote(data);
+      else if (data.type === 'photo') renderRecipientPhoto(data);
+      else if (data.type === 'gift') renderRecipientGift(data);
+      else renderNotFound();
+    },
+  });
+}
+
 async function init() {
+  // 1. Zero-backend stateless share link (#m=...) for Vercel / Netlify
+  if (window.location.hash && window.location.hash.startsWith('#m=')) {
+    try {
+      const data = await decodePayloadFromHash(window.location.hash);
+      if (data && data.type) {
+        launchRecipientExperience(data);
+        return;
+      }
+    } catch {
+      renderNotFound();
+      return;
+    }
+  }
+
+  // 2. Local IndexedDB preview link (#local=...) for huge MP3/MP4 files on static hosts
+  if (window.location.hash && window.location.hash.startsWith('#local=')) {
+    const localId = window.location.hash.slice('#local='.length).trim();
+    try {
+      const data = await loadLocalShare(localId);
+      if (data && data.type) {
+        launchRecipientExperience(data);
+        return;
+      }
+    } catch {}
+    renderNotFound();
+    return;
+  }
+
+  // 3. Server-backed short share link (/m/:id)
   const pathMatch = window.location.pathname.match(/^\/m\/([a-zA-Z0-9_-]+)$/);
   if (pathMatch) {
     const shareId = pathMatch[1];
@@ -1478,26 +1598,21 @@ async function init() {
         return;
       }
       const data = await res.json();
-      renderParcelLanding({
-        recipientData: data,
-        onOpened: () => {
-          if (data.type === 'song') renderRecipientSong(data);
-          else if (data.type === 'note') renderRecipientNote(data);
-          else if (data.type === 'photo') renderRecipientPhoto(data);
-          else if (data.type === 'gift') renderRecipientGift(data);
-          else renderNotFound();
-        },
-      });
+      launchRecipientExperience(data);
     } catch {
       renderNotFound();
     }
     return;
   }
 
-  // Default creator flow: shaking parcel -> tap to open -> 4 cute options!
+  // 4. Default creator flow: shaking parcel -> tap to open -> 4 cute options!
   renderParcelLanding({
     onOpened: renderCreatorMenu,
   });
 }
+
+window.addEventListener('hashchange', () => {
+  init();
+});
 
 init();
