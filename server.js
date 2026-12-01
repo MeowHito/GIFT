@@ -204,7 +204,13 @@ async function handleCreateShare(req, res) {
       record.songUrl = typeof body.songUrl === 'string' ? body.songUrl.slice(0, 2000).trim() : '';
       record.songTitle = typeof body.songTitle === 'string' ? body.songTitle.slice(0, 160).trim() : '';
 
-      if (record.songMode === 'file' && body.mediaDataUrl) {
+      if (record.songMode === 'file' && typeof body.mediaUrl === 'string' && body.mediaUrl.startsWith('/uploads/')) {
+        record.mediaUrl = body.mediaUrl;
+        record.mediaMime = typeof body.mediaMime === 'string' ? body.mediaMime : 'audio/mpeg';
+        record.mediaName = typeof body.mediaName === 'string' ? body.mediaName.slice(0, 140) : 'clip';
+        record.clipStart = typeof body.clipStart === 'number' && body.clipStart >= 0 ? body.clipStart : 0;
+        record.clipEnd = typeof body.clipEnd === 'number' && body.clipEnd > 0 ? body.clipEnd : null;
+      } else if (record.songMode === 'file' && body.mediaDataUrl) {
         const saved = saveDataUrl(body.mediaDataUrl, `${id}-media`);
         if (!saved) {
           return sendJson(res, 400, { error: 'Invalid media file data' });
@@ -223,13 +229,17 @@ async function handleCreateShare(req, res) {
       record.title = typeof body.title === 'string' ? body.title.slice(0, 120) : '';
       record.text = typeof body.text === 'string' ? body.text.slice(0, 5000) : '';
       record.paperTheme = typeof body.paperTheme === 'string' ? body.paperTheme.slice(0, 30) : 'cream';
-      record.hasDrawing = Boolean(body.drawingDataUrl);
+      record.hasDrawing = Boolean(body.drawingUrl || body.drawingDataUrl || (Array.isArray(body.drawingStrokes) && body.drawingStrokes.length));
 
-      if (body.drawingDataUrl) {
+      if (typeof body.drawingUrl === 'string' && body.drawingUrl.startsWith('/uploads/')) {
+        record.drawingUrl = body.drawingUrl;
+      } else if (body.drawingDataUrl) {
         const saved = saveDataUrl(body.drawingDataUrl, `${id}-drawing`);
         if (saved) {
           record.drawingUrl = saved.url;
         }
+      } else if (Array.isArray(body.drawingStrokes) && body.drawingStrokes.length) {
+        record.drawingStrokes = body.drawingStrokes;
       }
     }
 
@@ -246,9 +256,14 @@ async function handleCreateShare(req, res) {
 
       const maxPhotos = 4;
       for (let i = 0; i < Math.min(body.photos.length, maxPhotos); i++) {
-        const saved = saveDataUrl(body.photos[i], `${id}-photo-${i + 1}`);
-        if (saved) {
-          record.photos.push(saved.url);
+        const entry = body.photos[i];
+        if (typeof entry === 'string' && entry.startsWith('/uploads/')) {
+          record.photos.push(entry);
+        } else {
+          const saved = saveDataUrl(entry, `${id}-photo-${i + 1}`);
+          if (saved) {
+            record.photos.push(saved.url);
+          }
         }
       }
 
@@ -292,6 +307,36 @@ function handleGetShare(req, res, id) {
   }
 }
 
+async function handleChunkUpload(req, res, parsedUrl) {
+  try {
+    const fileId = parsedUrl.searchParams.get('fileId') || generateId(10);
+    if (!/^[a-zA-Z0-9_-]{6,32}$/.test(fileId)) {
+      return sendJson(res, 400, { error: 'Invalid fileId' });
+    }
+    const part = Math.max(0, parseInt(parsedUrl.searchParams.get('part') || '0', 10) || 0);
+    const total = Math.max(1, parseInt(parsedUrl.searchParams.get('total') || '1', 10) || 1);
+    const rawMime = (parsedUrl.searchParams.get('mime') || req.headers['content-type'] || 'application/octet-stream')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const mime = rawMime === 'audio/mp3' ? 'audio/mpeg' : rawMime === 'video/quicktime' ? 'video/mp4' : rawMime;
+
+    const buf = await readRequestBody(req, 10 * 1024 * 1024);
+    const targetPath = path.join(UPLOADS_DIR, fileId);
+    if (part === 0) {
+      fs.writeFileSync(targetPath, buf);
+    } else {
+      fs.appendFileSync(targetPath, buf);
+    }
+    if (part === total - 1) {
+      fs.writeFileSync(path.join(UPLOADS_DIR, `${fileId}.meta.json`), JSON.stringify({ mime }));
+    }
+    return sendJson(res, 201, { fileId, part, total, url: `/uploads/${fileId}`, mime });
+  } catch (err) {
+    return sendJson(res, err.statusCode || 500, { error: err.message || 'Upload failed' });
+  }
+}
+
 const server = http.createServer((req, res) => {
   const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = decodeURIComponent(parsedUrl.pathname);
@@ -299,6 +344,10 @@ const server = http.createServer((req, res) => {
   // API routes
   if (pathname === '/api/health' && req.method === 'GET') {
     return sendJson(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/upload' && req.method === 'POST') {
+    return handleChunkUpload(req, res, parsedUrl);
   }
 
   if (pathname === '/api/shares' && req.method === 'POST') {
@@ -313,7 +362,17 @@ const server = http.createServer((req, res) => {
   // Uploaded media files
   const uploadMatch = pathname.match(/^\/uploads\/([a-zA-Z0-9._-]+)$/);
   if (uploadMatch && (req.method === 'GET' || req.method === 'HEAD')) {
-    const filePath = path.join(UPLOADS_DIR, path.basename(uploadMatch[1]));
+    const base = path.basename(uploadMatch[1]);
+    const filePath = path.join(UPLOADS_DIR, base);
+    const metaPath = path.join(UPLOADS_DIR, `${base}.meta.json`);
+    if (fs.existsSync(metaPath) && !path.extname(base)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        if (meta.mime) {
+          MIME_TYPES[''] = meta.mime;
+        }
+      } catch {}
+    }
     return serveFileWithRange(req, res, filePath, 'public, max-age=31536000, immutable');
   }
 

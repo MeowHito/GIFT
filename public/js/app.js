@@ -141,41 +141,155 @@ function formatTime(sec) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-async function createSharePayload(payload) {
-  // 1. Try persistent backend API first (works when running node server.js / Render / Railway)
-  try {
-    const res = await fetch('/api/shares', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+function dataUrlToBlob(dataUrl) {
+  const [header, b64] = dataUrl.split(',');
+  const mime = (header.match(/data:([^;]+)/) || ['', 'application/octet-stream'])[1];
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+function randomFileId(len = 10) {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const buf = new Uint8Array(len);
+  crypto.getRandomValues(buf);
+  let out = '';
+  for (let i = 0; i < len; i++) out += chars[buf[i] % chars.length];
+  return out;
+}
+
+/**
+ * Uploads any Blob/File in 2.8MB binary chunks to /api/upload (works on Netlify Blobs & local Node server!)
+ * Returns { url, mime } on success, or null if backend /api/upload is unavailable (pure static host).
+ */
+async function uploadBinaryFile(blob, mimeOverride = '', onProgress = null) {
+  const CHUNK_SIZE = Math.floor(2.8 * 1024 * 1024);
+  const mime = (mimeOverride || blob.type || 'application/octet-stream').split(';')[0].trim();
+  const total = Math.max(1, Math.ceil(blob.size / CHUNK_SIZE));
+  const fileId = randomFileId(10);
+
+  const partSizes = [];
+  for (let i = 0; i < total; i++) {
+    const start = i * CHUNK_SIZE;
+    const end = Math.min(blob.size, start + CHUNK_SIZE);
+    partSizes.push(end - start);
+  }
+
+  let lastResult = null;
+  for (let i = 0; i < total; i++) {
+    const start = i * CHUNK_SIZE;
+    const end = Math.min(blob.size, start + CHUNK_SIZE);
+    const chunk = blob.slice(start, end);
+    const params = new URLSearchParams({
+      fileId,
+      part: String(i),
+      total: String(total),
+      mime,
+      partSizes: partSizes.join(','),
     });
+
+    const res = await fetch(`/api/upload?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': mime },
+      body: chunk,
+    });
+
     const contentType = res.headers.get('content-type') || '';
-    if (res.ok && contentType.includes('application/json')) {
-      return await res.json();
+    if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+      return null; // Pure static host without backend functions
     }
-    if (res.status !== 404 && res.status !== 405 && contentType.includes('application/json')) {
-      const errData = await res.json();
-      throw new Error(errData.error || 'ไม่สามารถสร้างลิ้งค์ได้');
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'อัปโหลดไฟล์ไม่สำเร็จ');
+    }
+    lastResult = data;
+    if (onProgress) onProgress(Math.round(((i + 1) / total) * 100));
+  }
+
+  return lastResult;
+}
+
+async function createSharePayload(payload, onStatus = null) {
+  // 1. Pre-upload binary media via /api/upload (Netlify Blobs / Node server) for short universal /m/:id links
+  let backendAvailable = true;
+  const serverPayload = { ...payload };
+
+  try {
+    if (payload.type === 'song' && payload.songMode === 'file' && payload.mediaFile) {
+      if (onStatus) onStatus('กำลังอัปโหลดไฟล์เพลง/คลิป... 0%');
+      const uploaded = await uploadBinaryFile(payload.mediaFile, payload.mediaMime, (pct) => {
+        if (onStatus) onStatus(`กำลังอัปโหลดไฟล์เพลง/คลิป... ${pct}%`);
+      });
+      if (!uploaded) {
+        backendAvailable = false;
+      } else {
+        serverPayload.mediaUrl = uploaded.url;
+        serverPayload.mediaMime = uploaded.mime;
+        delete serverPayload.mediaFile;
+        delete serverPayload.mediaDataUrl;
+      }
+    }
+
+    if (backendAvailable && payload.type === 'note' && payload.drawingDataUrl) {
+      if (onStatus) onStatus('กำลังอัปโหลดรูปวาด... 🎨');
+      const uploaded = await uploadBinaryFile(dataUrlToBlob(payload.drawingDataUrl), 'image/png');
+      if (!uploaded) {
+        backendAvailable = false;
+      } else {
+        serverPayload.drawingUrl = uploaded.url;
+        delete serverPayload.drawingDataUrl;
+      }
+    }
+
+    if (backendAvailable && payload.type === 'photo' && Array.isArray(payload.photos)) {
+      const uploadedUrls = [];
+      for (let i = 0; i < payload.photos.length; i++) {
+        if (onStatus) onStatus(`กำลังอัปโหลดรูปที่ ${i + 1}/${payload.photos.length}... 📸`);
+        const uploaded = await uploadBinaryFile(dataUrlToBlob(payload.photos[i]), 'image/jpeg');
+        if (!uploaded) {
+          backendAvailable = false;
+          break;
+        }
+        uploadedUrls.push(uploaded.url);
+      }
+      if (backendAvailable) {
+        serverPayload.photos = uploadedUrls;
+      }
+    }
+
+    if (backendAvailable) {
+      if (onStatus) onStatus('กำลังสร้างลิ้งค์พัสดุ... 🎀');
+      const res = await fetch('/api/shares', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(serverPayload),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        return await res.json();
+      }
+      if (res.status !== 404 && res.status !== 405 && contentType.includes('application/json')) {
+        const errData = await res.json();
+        throw new Error(errData.error || 'ไม่สามารถสร้างลิ้งค์ได้');
+      }
     }
   } catch (err) {
-    // Only rethrow explicit validation errors from our API; fall through to static mode otherwise
     if (err && err.message && !String(err.message).includes('fetch') && !String(err.message).includes('JSON')) {
       throw err;
     }
   }
 
-  // 2. Zero-Backend Static Fallback (for Vercel / Netlify / GitHub Pages!)
+  // 2. Zero-Backend Static Fallback (only when hosted on pure static hosts without Netlify Functions)
   const staticRecord = { ...payload, id: Math.random().toString(36).slice(2, 8) };
+  delete staticRecord.mediaFile;
 
-  if (staticRecord.type === 'note') {
-    // Prefer tiny vector strokes (~1-3KB) instead of large PNG data URL
-    if (staticRecord.drawingStrokes) {
-      delete staticRecord.drawingDataUrl;
-    }
+  if (staticRecord.type === 'note' && staticRecord.drawingStrokes) {
+    delete staticRecord.drawingDataUrl;
   }
 
   if (staticRecord.type === 'photo' && Array.isArray(staticRecord.photos)) {
-    // Re-compress photos compactly so 1-4 photos fit inside a shareable URL hash
     const count = staticRecord.photos.length;
     const maxDim = count >= 3 ? 320 : 420;
     const quality = count >= 3 ? 0.62 : 0.72;
@@ -184,20 +298,8 @@ async function createSharePayload(payload) {
     );
   }
 
-  if (staticRecord.type === 'song' && staticRecord.songMode === 'file' && staticRecord.mediaDataUrl) {
-    // Small audio clips (< ~180KB) fit directly in the URL; huge MP3/MP4 files fall back to same-device preview
-    if (staticRecord.mediaDataUrl.length > 240000) {
-      const localRes = await saveLocalShare({
-        ...staticRecord,
-        mediaUrl: staticRecord.mediaDataUrl,
-      });
-      return {
-        ...localRes,
-        notice: 'ไฟล์ MP3/MP4 มีขนาดใหญ่เกินโหมด Static (Vercel/Netlify) จึงบันทึกไว้ลองเปิดดูในเครื่องนี้ก่อนน้า แนะนำใช้ลิ้งค์ YouTube/Spotify เพื่อแชร์ข้ามเครื่องได้ทันที 🎵',
-      };
-    }
-    staticRecord.mediaUrl = staticRecord.mediaDataUrl;
-    delete staticRecord.mediaDataUrl;
+  if (staticRecord.type === 'song' && staticRecord.songMode === 'file') {
+    throw new Error('ระบบอัปโหลดไฟล์ MP3/MP4 ยังไม่พร้อมบนโฮสต์นี้ ลองรอ Netlify deploy เสร็จแล้วรีเฟรช หรือใช้ลิ้งค์ YouTube/Spotify แทนก่อนนะ 🎵');
   }
 
   const hash = await encodePayloadToHash(staticRecord);
@@ -387,9 +489,14 @@ function renderSongComposer() {
   setTopBar(true, 'เลือกเมนู', renderCreatorMenu);
 
   let songMode = 'link'; // 'link' | 'file'
-  let mediaDataUrl = null;
+  let mediaFile = null;
+  let mediaPreviewUrl = null;
   let mediaMime = '';
   let mediaName = '';
+
+  activeCleanup = () => {
+    if (mediaPreviewUrl) URL.revokeObjectURL(mediaPreviewUrl);
+  };
 
   appEl.innerHTML = `
     <section class="studio-shell view-enter">
@@ -522,13 +629,14 @@ function renderSongComposer() {
   });
 
   async function handleMediaFile(file) {
-    if (file.size > 48 * 1024 * 1024) {
-      showToast('ไฟล์ใหญ่เกิน 48MB น้า ลองตัดให้สั้นลงอีกนิดนะ');
+    if (file.size > 35 * 1024 * 1024) {
+      showToast('ไฟล์ใหญ่เกิน 35MB น้า ลองตัดให้สั้นลงอีกนิดนะ');
       return;
     }
     try {
-      mediaDropTitle.textContent = 'กำลังอ่านไฟล์...';
-      mediaDataUrl = await readFileAsDataURL(file);
+      if (mediaPreviewUrl) URL.revokeObjectURL(mediaPreviewUrl);
+      mediaFile = file;
+      mediaPreviewUrl = URL.createObjectURL(file);
       mediaMime = file.type || (file.name.toLowerCase().endsWith('.mp4') ? 'video/mp4' : 'audio/mpeg');
       mediaName = file.name;
       mediaDropTitle.textContent = `เลือกแล้ว: ${file.name}`;
@@ -537,8 +645,8 @@ function renderSongComposer() {
       mediaFilePreview.classList.remove('hidden');
       mediaFilePreview.innerHTML = `
         ${isVideo
-          ? `<video id="composerMediaEl" controls playsinline src="${mediaDataUrl}" class="custom-video-player"></video>`
-          : `<audio id="composerMediaEl" controls src="${mediaDataUrl}" style="width:100%"></audio>`
+          ? `<video id="composerMediaEl" controls playsinline src="${mediaPreviewUrl}" class="custom-video-player"></video>`
+          : `<audio id="composerMediaEl" controls src="${mediaPreviewUrl}" style="width:100%"></audio>`
         }
         <div class="clip-trim-row">
           <div>
@@ -567,7 +675,7 @@ function renderSongComposer() {
       urlInput.focus();
       return;
     }
-    if (songMode === 'file' && !mediaDataUrl) {
+    if (songMode === 'file' && !mediaFile) {
       showToast('อย่าลืมเลือกไฟล์ MP3 หรือ MP4 ก่อนนะ 🎧');
       return;
     }
@@ -585,7 +693,7 @@ function renderSongComposer() {
         type: 'song',
         songMode,
         songUrl: urlInput.value.trim(),
-        mediaDataUrl: songMode === 'file' ? mediaDataUrl : null,
+        mediaFile: songMode === 'file' ? mediaFile : null,
         mediaMime,
         mediaName,
         clipStart,
@@ -593,6 +701,8 @@ function renderSongComposer() {
         message,
         sender,
         recipient,
+      }, (statusText) => {
+        shareSongBtn.innerHTML = `<span>${escapeHtml(statusText)}</span>`;
       });
       openShareModal(res.url, res.notice || '');
     } catch (err) {
@@ -998,8 +1108,10 @@ function renderPhotoComposer() {
         photos: uploadedDataUrls,
         recipient: document.getElementById('photoRecipient').value.trim(),
         sender: document.getElementById('photoSender').value.trim(),
+      }, (statusText) => {
+        sharePhotoBtn.innerHTML = `<span>${escapeHtml(statusText)}</span>`;
       });
-      openShareModal(res.url);
+      openShareModal(res.url, res.notice || '');
     } catch (err) {
       showToast(err.message);
     } finally {
